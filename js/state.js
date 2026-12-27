@@ -314,12 +314,17 @@ export let wishlistPins = rawSavedPins.map(p => ({
     wishlistId: p.wishlistId || 'master'
 }));
 
-// Sample Trip if none exist
+// Days after a sample trip's start date, as YYYY-MM-DD
+const sampleDate = (start, days) => { const d = parseLocalDate(start); d.setDate(d.getDate() + days); return formatLocalDate(d); };
+
+// Sample Trip if none exist. It starts six weeks from the day it's created, so a new visitor sees an
+// upcoming trip (countdown, Today view, flight prices) rather than one that has already finished.
+// The id keeps "2026" because sync.js and upgradeSampleTrip() look for it.
 if (trips.length === 0) {
     trips.push({
         id: "sample-trip-asia-2026",
         name: "Asia Adventure",
-        startDate: "2026-11-01",
+        startDate: sampleDate(formatLocalDate(new Date()), 42),
         isExample: true,
         budgetTravelers: 2,
         expenses: [
@@ -350,8 +355,9 @@ const SAMPLE_EXTRAS = {
         s3: { name: 'Waldorf Astoria Beijing', address: '5-15 Jinyu Hutong, Dongcheng, Beijing', checkInTime: '3:00 PM', bookingNumber: 'WA-77105', url: 'https://www.hilton.com/en/hotels/bjswawa-waldorf-astoria-beijing/', notes: 'Walkable to Wangfujing', lat: 39.9147, lon: 116.4128 }
     },
     transit: {
-        s1: { method: 'plane', flightType: 'rt', bookingNumber: 'UA-8K2QX', date: '2026-11-01', returnDate: '2026-11-09', depStation: 'Lafayette (LFT)', arrStation: 'Shanghai (PVG)', depTime: '06:10', arrTime: '18:45', notes: 'Connects in Houston. Seats 32A / 32B.' },
-        s2: { method: 'train', flightType: 'ow', bookingNumber: 'G7-30219', date: '2026-11-06', returnDate: '', depStation: 'Shanghai Hongqiao', arrStation: 'Beijing South', depTime: '09:00', arrTime: '13:28', notes: 'G7 high-speed train, seats 05A / 05B' }
+        // dayOffset / returnOffset: days after the trip's start date (a fixed date would go stale)
+        s1: { method: 'plane', flightType: 'rt', bookingNumber: 'UA-8K2QX', dayOffset: 0, returnOffset: 8, depStation: 'Lafayette (LFT)', arrStation: 'Shanghai (PVG)', depTime: '06:10', arrTime: '18:45', notes: 'Connects in Houston. Seats 32A / 32B.' },
+        s2: { method: 'train', flightType: 'ow', bookingNumber: 'G7-30219', dayOffset: 5, returnOffset: null, depStation: 'Shanghai Hongqiao', arrStation: 'Beijing South', depTime: '09:00', arrTime: '13:28', notes: 'G7 high-speed train, seats 05A / 05B' }
     },
     // stopId + dayIndex instead of cityIndex, so it still lands right if the stops were reordered
     places: [
@@ -409,7 +415,10 @@ function addSampleExtras(trip) {
     const stops = Array.isArray(trip.stops) ? trip.stops : [];
     stops.forEach(s => {
         if (!s.lodging && SAMPLE_EXTRAS.lodging[s.id]) s.lodging = { ...SAMPLE_EXTRAS.lodging[s.id] };
-        if (!s.transit && SAMPLE_EXTRAS.transit[s.id]) s.transit = { ...SAMPLE_EXTRAS.transit[s.id] };
+        if (!s.transit && SAMPLE_EXTRAS.transit[s.id]) {
+            const { dayOffset, returnOffset, ...leg } = SAMPLE_EXTRAS.transit[s.id];
+            s.transit = { ...leg, date: sampleDate(trip.startDate, dayOffset), returnDate: returnOffset == null ? '' : sampleDate(trip.startDate, returnOffset) };
+        }
     });
     if (!Array.isArray(trip.places)) trip.places = [];
     const havePlaces = new Set(trip.places.map(p => p.id));

@@ -467,7 +467,7 @@ export function confirmExportSharedTrip(tripId) {
         return;
     }
     const exportPayload = {
-        trippoVersion: "2.4.61",
+        trippoVersion: "2.4.62",
         exportedAt: new Date().toISOString(),
         trip: trip
     };
@@ -513,7 +513,7 @@ export function importSharedTripJSON(event) {
 
 export function exportAppDataJSON() {
     const backup = {
-        version: "2.4.61",
+        version: "2.4.62",
         exportDate: new Date().toISOString(),
         trips: trips,
         wishlistCollections: wishlistCollections,

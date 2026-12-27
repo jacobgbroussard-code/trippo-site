@@ -3,7 +3,7 @@
    sw.js
    ========================================================================== */
 
-const CACHE_NAME = 'trippo-cache-v2.4.61';
+const CACHE_NAME = 'trippo-cache-v2.4.62';
 const STATIC_ASSETS = [
     './',
     './index.html',
@@ -103,7 +103,11 @@ self.addEventListener('fetch', (event) => {
         url.hostname.includes('googleapis.com') ||
         url.hostname.includes('supabase.co') ||
         url.hostname.includes('wikipedia.org') ||
-        url.hostname.includes('overpass')
+        url.hostname.includes('overpass') ||
+        // live data: the cache-first branch below would answer with the previous response first
+        // (yesterday's fares for the price-drop alerts) and keep every search typed in its cache
+        url.hostname.includes('workers.dev') ||
+        url.hostname.includes('photon.komoot.io')
     ) {
         return;
     }
