@@ -123,7 +123,7 @@ export default {
         JSON.stringify({
           status: "online",
           service: "Trippo Serverless Edge AI (Gemini Edition)",
-          model: "gemini-1.5-flash",
+          model: "gemini-flash-latest",
           timestamp: new Date().toISOString(),
         }),
         { status: 200, headers: corsHeaders }
@@ -182,7 +182,7 @@ export default {
             payload.tools = [{ googleSearch: {} }];
           }
 
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${env.GEMINI_API_KEY}`, {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${env.GEMINI_API_KEY}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -334,7 +334,7 @@ CRITICAL INSTRUCTIONS:
         return new Response(
           JSON.stringify({
             success: true,
-            model: "gemini-1.5-flash-grounded",
+            model: "gemini-flash-latest-grounded",
             itinerary: parsedItinerary,
           }),
           { status: 200, headers: corsHeaders }

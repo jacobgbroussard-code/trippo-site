@@ -50,6 +50,34 @@ export function getAuthLog() {
     try { return JSON.parse(localStorage.getItem('trippo_auth_log') || '[]'); } catch (e) { return []; }
 }
 
+// When the Supabase project is paused (the free plan pauses it after a quiet week) or down, its
+// address stops resolving: password sign-in only says "Failed to fetch" and Google sign-in lands
+// on a "site can't be reached" page. Check first and say what's going on instead.
+const CLOUD_DOWN_MSG = "Cloud sign-in isn't available right now. Your trips are safe on this device. Please try again later.";
+const OFFLINE_MSG = "You're offline. Connect to the internet to sign in.";
+const isFetchFailure = err => /failed to fetch|load failed|networkerror|network request failed/i.test(err?.message || String(err || ''));
+
+function authErrorText(err) {
+    if (!isFetchFailure(err)) return err?.message || String(err);
+    return navigator.onLine === false ? OFFLINE_MSG : CLOUD_DOWN_MSG;
+}
+
+async function cloudReachable() {
+    if (navigator.onLine === false) return false;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        // no-cors: any HTTP answer at all means the server is up; only DNS/network failures throw
+        await fetch(`${SUPABASE_URL}/auth/v1/health`, { mode: 'no-cors', cache: 'no-store', signal: ctrl.signal });
+        return true;
+    } catch (e) {
+        logAuth(`Cloud unreachable: ${e?.message || e}`);
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /**
  * Finish a Google (OAuth) sign-in when the page loads with Supabase's response in the URL:
  * #access_token=…&refresh_token=… (implicit), ?code=… (PKCE), or #error=…/?error=… on failure.
@@ -245,7 +273,7 @@ export async function handlePasswordSignIn() {
 
     const { data, error } = await client.auth.signInWithPassword({ email, password });
     if (error) {
-        showNotification(error.message);
+        showNotification(authErrorText(error), isFetchFailure(error) ? 6000 : undefined);
     } else if (data.user) {
         updateAuthUI(data.user);
         toggleSidebar(false);
@@ -270,7 +298,7 @@ export async function handlePasswordSignUp() {
 
     const { data, error } = await client.auth.signUp({ email, password });
     if (error) {
-        showNotification(error.message);
+        showNotification(authErrorText(error), isFetchFailure(error) ? 6000 : undefined);
     } else if (data.user) {
         updateAuthUI(data.user);
         toggleSidebar(false);
@@ -292,7 +320,7 @@ export async function handleMagicLinkSignIn() {
         options: { emailRedirectTo: window.location.origin }
     });
     if (error) {
-        showNotification(error.message);
+        showNotification(authErrorText(error), isFetchFailure(error) ? 6000 : undefined);
     } else {
         showNotification("Check your inbox for your login link!");
         toggleSidebar(false);
@@ -306,6 +334,10 @@ export async function handleGoogleSignIn() {
         return;
     }
     try {
+        if (!(await cloudReachable())) {
+            showNotification(navigator.onLine === false ? OFFLINE_MSG : CLOUD_DOWN_MSG, 6000);
+            return;
+        }
         const redirectUrl = window.location.origin + window.location.pathname;
         logAuth(`Starting Google sign-in (standalone app: ${window.matchMedia?.('(display-mode: standalone)').matches || !!navigator.standalone})`);
         const { error } = await client.auth.signInWithOAuth({

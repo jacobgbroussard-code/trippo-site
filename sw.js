@@ -3,7 +3,7 @@
    sw.js
    ========================================================================== */
 
-const CACHE_NAME = 'trippo-cache-v2.4.60';
+const CACHE_NAME = 'trippo-cache-v2.4.61';
 const STATIC_ASSETS = [
     './',
     './index.html',
@@ -91,6 +91,10 @@ self.addEventListener('fetch', (event) => {
     // to avoid iOS WebKit tile blanking or memory exhaustion:
     if (
         url.hostname.includes('tile.openstreetmap.org') ||
+        url.hostname.includes('basemaps.cartocdn.com') ||
+        url.hostname.includes('api.mapbox.com') ||
+        url.hostname.includes('tile.opentopomap.org') ||
+        url.hostname.includes('tiles.openrailwaymap.org') ||
         url.hostname.includes('arcgisonline.com') ||
         url.hostname.includes('tile.waymarkedtrails.org') ||
         url.hostname.includes('open-meteo.com') ||

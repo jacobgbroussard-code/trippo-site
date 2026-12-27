@@ -93,22 +93,50 @@ async function cacheSet(key, val) {
     } catch (e) { /* memory copy still works this session */ }
 }
 
-async function overpass(query, timeoutMs = 40000) {
-    let lastErr = null;
-    for (let n = 0; n < OVERPASS.length; n++) {
-        const at = (overpassFirst + n) % OVERPASS.length;
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-        try {
-            const r = await fetch(OVERPASS[at], { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            const data = await r.json();
-            if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) throw new Error(data.remark);
-            overpassFirst = at;
-            return data;
-        } catch (e) { lastErr = e; } finally { clearTimeout(timer); }
-    }
-    throw lastErr || new Error('Overpass unavailable');
+// Busy Overpass mirrors often hang until the timeout instead of refusing, so asking them one after
+// another could take minutes. Start with the mirror that answered last; if it hasn't answered
+// after a fifth of the timeout (or fails), ask the next one too. The first good answer wins and
+// the other requests are cancelled.
+function overpass(query, timeoutMs = 40000) {
+    const hedgeMs = Math.max(5000, Math.round(timeoutMs / 5));
+    return new Promise((resolve, reject) => {
+        const ctrls = [];
+        let started = 0, failures = 0, done = false, lastErr = null, hedgeTimer = null;
+        const finish = () => { done = true; clearTimeout(hedgeTimer); ctrls.forEach(c => c.abort()); };
+        const startNext = () => {
+            if (done || started >= OVERPASS.length) return;
+            const at = (overpassFirst + started++) % OVERPASS.length;
+            const ctrl = new AbortController();
+            ctrls.push(ctrl);
+            const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+            clearTimeout(hedgeTimer);
+            hedgeTimer = setTimeout(startNext, hedgeMs);
+            (async () => {
+                const r = await fetch(OVERPASS[at], { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const data = await r.json();
+                if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) throw new Error(data.remark);
+                return data;
+            })().then(data => {
+                clearTimeout(timer);
+                if (done) return;
+                overpassFirst = at;
+                finish();
+                resolve(data);
+            }, e => {
+                clearTimeout(timer);
+                if (done) return;
+                lastErr = e;
+                if (++failures >= OVERPASS.length) {
+                    finish();
+                    reject(lastErr || new Error('Overpass unavailable'));
+                } else {
+                    startNext();
+                }
+            });
+        };
+        startNext();
+    });
 }
 
 // After a failed download, wait a minute before trying that layer again (panning would otherwise retry and

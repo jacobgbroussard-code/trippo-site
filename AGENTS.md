@@ -63,6 +63,9 @@ needs offline, add it to `STATIC_ASSETS` in `sw.js`.
   in the Supabase SQL editor). Code falls back to the legacy columns if it hasn't been run.
 - Test: `node tests/test-offline-sync.js` (fake in-memory backend, no account needed).
 - Every new JS module must also be listed in `STATIC_ASSETS` in `sw.js` or offline cold starts break.
+- The Supabase project is on the free plan, which pauses it after a week of low activity (its URL then stops
+  resolving, so sign-in, sync, Plan with Friends and crash reports all fail). `.github/workflows/supabase-keepalive.yml`
+  pings it twice a day; if that workflow starts failing, resume the project in the Supabase dashboard.
 - Weekly encrypted backups: `.github/workflows/cloud-backup.yml` + `supabase/cloud-backup.sql`; the
   private key is only on the owner's PC. See `backup/README.md`. Never commit a private key.
 
