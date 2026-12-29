@@ -270,6 +270,14 @@ export function setPlannerMap(m) { plannerMap = m; }
 export function setPlacesMap(m) { placesMap = m; }
 export function setWishlistMap(m) { wishlistMap = m; }
 
+// The buttons and Layers menu sit inside the map's element, so without this a tap on them also counts
+// as a tap on the map (on the Wishlist map that dropped a new pin).
+function shieldMapControls(map) {
+    [...map.getContainer().children].forEach(el => {
+        if (![...el.classList].some(c => c.startsWith('leaflet-'))) L.DomEvent.disableClickPropagation(el);
+    });
+}
+
 export function initPlannerMap() {
     if (!plannerMap && typeof L !== 'undefined') {
         const el = document.getElementById('planner-map');
@@ -288,6 +296,7 @@ export function initPlannerMap() {
                 boxZoom: true
             }).setView([30.2241, -92.0198], 3);
             limitWorldZoom(plannerMap);
+            shieldMapControls(plannerMap);
             createBaseTileLayer('planner').addTo(plannerMap);
             updateMapProvider();
             attachMapResizeObserver(plannerMap, 'planner-map');
@@ -320,6 +329,7 @@ export function initPlacesMap() {
                 boxZoom: true
             }).setView([30.2241, -92.0198], 12);
             limitWorldZoom(placesMap);
+            shieldMapControls(placesMap);
             createBaseTileLayer('places').addTo(placesMap);
             updateMapProvider();
             attachMapResizeObserver(placesMap, 'places-map');
@@ -352,6 +362,7 @@ export function initWishlistMap() {
                 boxZoom: true
             }).setView([20, 0], 2);
             limitWorldZoom(wishlistMap);
+            shieldMapControls(wishlistMap);
             createBaseTileLayer('wishlist').addTo(wishlistMap);
             updateMapProvider();
             attachMapResizeObserver(wishlistMap, 'wishlist-map');

@@ -20,8 +20,9 @@ import { askGeminiJSON, NoAIKeyError } from './ai.js';
 
 const KINDS = ['sights', 'famous', 'areas', 'metro', 'hsr', 'thrift'];
 const PREFS_KEY = 'trippo_map_layers_v1';
-// Public Overpass servers are often busy: try each in turn, starting with whichever answered last
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+// Public Overpass servers are often busy: try each in turn, starting with whichever answered last.
+// One address per operator: overpass.kumi.systems is the old name of private.coffee, so listing both asked it twice.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 let overpassFirst = 0;
 const ctx = {}; // per map target: { map, groups, loaded, timer, lineRenderer }
 
@@ -93,32 +94,68 @@ async function cacheSet(key, val) {
     } catch (e) { /* memory copy still works this session */ }
 }
 
-// Busy Overpass mirrors often hang until the timeout instead of refusing, so asking them one after
-// another could take minutes. Start with the mirror that answered last; if it hasn't answered
-// after a fifth of the timeout (or fails), ask the next one too. The first good answer wins and
-// the other requests are cancelled.
+// Servers that refuse us are left alone for a while: asking again too soon gets the visitor's address
+// blocked, and asking during a block makes it longer. Kept in storage so a reload doesn't forget it.
+const REST_KEY = 'trippo_overpass_rest_v1';
+const NEXT_SERVER_MS = 2000; // pause before turning to another server after a failure
+const MAX_REST_MS = 24 * 3600 * 1000;
+function rests() {
+    try { return JSON.parse(safeGetStorage(REST_KEY, '{}')) || {}; } catch (e) { return {}; }
+}
+const isResting = url => { const left = ((rests()[url] || {}).until || 0) - Date.now(); return left > 0 && left <= MAX_REST_MS; };
+function restServer(url, ms) {
+    const all = rests();
+    const strikes = Math.min(6, ((all[url] || {}).strikes || 0) + 1);
+    // no time given: 1 minute, doubling each time it fails again
+    all[url] = { strikes, until: Date.now() + Math.min(MAX_REST_MS, ms || 60000 * 2 ** (strikes - 1)) };
+    safeSetStorage(REST_KEY, JSON.stringify(all));
+}
+function serverAnswered(url) {
+    const all = rests();
+    if (!all[url]) return;
+    delete all[url];
+    safeSetStorage(REST_KEY, JSON.stringify(all));
+}
+// How long a refusal asks us to stay away: "blocked for 15 hours" in the page, or a Retry-After header
+function askedToWait(r, text) {
+    const m = String(text).match(/blocked for (\d+)\s*(second|minute|hour|day)/i);
+    if (m) return Number(m[1]) * { second: 1000, minute: 60000, hour: 3600000, day: 86400000 }[m[2].toLowerCase()] + 60000;
+    const secs = Number(r.headers.get('Retry-After'));
+    return secs > 0 ? Math.max(30000, secs * 1000) : 0;
+}
+
+// Busy Overpass servers often hang until the timeout instead of refusing, so waiting each one out
+// could take minutes. Start with the server that answered last; if it hasn't answered after a fifth
+// of the timeout, ask the next one too, and if it fails, pause briefly first. The first good answer
+// wins and the other requests are cancelled. Servers told to rest are skipped.
 function overpass(query, timeoutMs = 40000) {
     const hedgeMs = Math.max(5000, Math.round(timeoutMs / 5));
+    const servers = OVERPASS.map((_, i) => (overpassFirst + i) % OVERPASS.length).filter(i => !isResting(OVERPASS[i]));
     return new Promise((resolve, reject) => {
+        if (!servers.length) { reject(new Error('Overpass servers are resting')); return; }
         const ctrls = [];
-        let started = 0, failures = 0, done = false, lastErr = null, hedgeTimer = null;
-        const finish = () => { done = true; clearTimeout(hedgeTimer); ctrls.forEach(c => c.abort()); };
+        let started = 0, failures = 0, done = false, nextTimer = null;
+        const finish = () => { done = true; clearTimeout(nextTimer); ctrls.forEach(c => c.abort()); };
         const startNext = () => {
-            if (done || started >= OVERPASS.length) return;
-            const at = (overpassFirst + started++) % OVERPASS.length;
+            if (done || started >= servers.length) return;
+            const at = servers[started++], url = OVERPASS[at];
             const ctrl = new AbortController();
             ctrls.push(ctrl);
             const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-            clearTimeout(hedgeTimer);
-            hedgeTimer = setTimeout(startNext, hedgeMs);
+            clearTimeout(nextTimer);
+            nextTimer = setTimeout(startNext, hedgeMs);
+            let wait = 0;
             (async () => {
-                const r = await fetch(OVERPASS[at], { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                const data = await r.json();
+                const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
+                const text = await r.text();
+                let data = null;
+                if (r.ok) { try { data = JSON.parse(text); } catch (e) { /* an error page, not data */ } }
+                if (!data) { wait = askedToWait(r, text); throw new Error('Overpass refused: HTTP ' + r.status); }
                 if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) throw new Error(data.remark);
                 return data;
             })().then(data => {
                 clearTimeout(timer);
+                serverAnswered(url);
                 if (done) return;
                 overpassFirst = at;
                 finish();
@@ -126,12 +163,14 @@ function overpass(query, timeoutMs = 40000) {
             }, e => {
                 clearTimeout(timer);
                 if (done) return;
-                lastErr = e;
-                if (++failures >= OVERPASS.length) {
+                // being offline is not the server's fault
+                if (typeof navigator === 'undefined' || navigator.onLine !== false) restServer(url, wait);
+                if (++failures >= servers.length) {
                     finish();
-                    reject(lastErr || new Error('Overpass unavailable'));
-                } else {
-                    startNext();
+                    reject(e);
+                } else if (started < servers.length) {
+                    clearTimeout(nextTimer);
+                    nextTimer = setTimeout(startNext, NEXT_SERVER_MS);
                 }
             });
         };
@@ -152,7 +191,7 @@ function failed(kind, what, lat, lon, blockedInChina = false) {
 function loadFailed(what, lat, lon, blockedInChina = false) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) showNotification(`You're offline: ${what} loaded earlier still show`);
     else if (blockedInChina && inMainlandChina(lat, lon)) showNotification(`${what} can't load here: it's blocked in mainland China without a VPN. Anything loaded earlier still shows.`);
-    else showNotification(`Couldn't load ${what}: the map data servers are busy. Move the map or try again in a minute.`);
+    else showNotification(`Couldn't load ${what}: the map data servers are busy. Try again in a few minutes.`);
 }
 
 /* --- per-map setup --- */
