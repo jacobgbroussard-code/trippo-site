@@ -12,6 +12,8 @@ import {
     formatLocalDate,
     showNotification,
     closeModal,
+    setActivePlacesTripId,
+    setActivePlacesStopIndex,
     escapeHTML,
     escapeJS,
     triggerHaptic,
@@ -181,6 +183,7 @@ export function renderPlanner(opts = {}) {
 
         const isFirst = index === 0;
         const flagIcon = getStopFlag(stop);
+        const planCount = (trip.places || []).filter(p => p && p.cityIndex === index).length;
         const nodeBadgeHTML = isFirst
             ? `<button type="button" class="stop-node-badge is-base" onclick="focusStopOnMap(event, ${index})" title="Starting Base / Home (Tap to view on map)">⌂</button>`
             : `<button type="button" class="stop-node-badge" onclick="focusStopOnMap(event, ${index})" title="Stop #${index + 1} (Tap to view on map)">${index + 1}</button>`;
@@ -216,6 +219,7 @@ export function renderPlanner(opts = {}) {
                         <button type="button" onclick="toggleStopLock(event, ${index})" class="stop-inline-lock-btn ${stop.locked ? 'locked' : ''}" title="${stop.locked ? 'Stop locked in place (Click to unlock)' : 'Lock stop to prevent auto-reordering'}">${stop.locked ? icon('lock', 'ico-only') : icon('lock-open', 'ico-only')}</button>
                     </h3>
                     <p style="margin: 0; font-size: 13px; color: #728481; font-weight: 500;">${dateSubtitle}</p>
+                    ${planCount ? `<button type="button" class="stop-plans-chip" onclick="openStopPlans(event, ${index})" title="Open this city's days">${icon('list-details')}${planCount} daily ${planCount === 1 ? 'stop' : 'stops'} ›</button>` : ''}
                     <div id="stop-weather-${index}" class="stop-weather-chip" style="display:none;"></div>
                 </div>
                 <div class="sleek-nights-stepper">
@@ -737,6 +741,16 @@ export function exportTripICS() {
     if (window.exportTripCalendar) window.exportTripCalendar();
 }
 
+// "12 daily stops" on a city card: its days, on the Daily tab
+export function openStopPlans(event, index) {
+    if (event) event.stopPropagation();
+    const trip = getActiveTrip();
+    if (!trip) return;
+    setActivePlacesTripId(trip.id);
+    setActivePlacesStopIndex(index);
+    if (window.switchTab) window.switchTab('places');
+}
+
 export function handleFileImport(event) {
     const file = event.target.files[0];
     if (!file) return;
@@ -751,12 +765,17 @@ export function handleFileImport(event) {
                 let incomingTrip = data.trip || (data.trips && data.trips[0]) || data;
                 if (incomingTrip && incomingTrip.name && Array.isArray(incomingTrip.stops)) {
                     incomingTrip.id = 'trip_' + Date.now();
+                    incomingTrip.isExample = false;
                     if (!Array.isArray(incomingTrip.places)) incomingTrip.places = [];
                     if (!Array.isArray(incomingTrip.expenses)) incomingTrip.expenses = [];
                     trips.push(normalizeTrip(incomingTrip));
                     saveTrips();
+                    closeModal('create-trip-modal');
                     if (window.openTrip) window.openTrip(incomingTrip.id);
-                    showNotification(`Imported ${incomingTrip.name}!`);
+                    const planned = incomingTrip.places.length;
+                    showNotification(`Imported ${incomingTrip.name}${planned ? ` with ${planned} daily stop${planned === 1 ? '' : 's'}` : ''}!`);
+                } else {
+                    showNotification("That file isn't a Trippo trip.");
                 }
             } catch (err) {
                 showNotification("Error importing JSON file.");

@@ -455,9 +455,17 @@ if (!safeGetStorage('trippo_sample_wishlist_v2') && wishlistPins.some(p => p.id 
 }
 
 // Active navigation pointers
-export let activeTripId = trips.length > 0 ? trips[0].id : null;
+// The trip that was open last time stays the open one after a reload
+const ACTIVE_TRIP_KEY = 'trippo_active_trip';
+const lastOpenTrip = trips.find(t => t.id === safeGetStorage(ACTIVE_TRIP_KEY)) || trips[0];
+// The Daily tab opens a trip on its first city that has something planned
+const firstPlannedStop = trip => {
+    const planned = ((trip && trip.places) || []).map(p => Number(p && p.cityIndex)).filter(i => trip.stops[i]);
+    return planned.length ? Math.min(...planned) : 0;
+};
+export let activeTripId = lastOpenTrip ? lastOpenTrip.id : null;
 export let activePlacesTripId = activeTripId;
-export let activePlacesStopIndex = null;
+export let activePlacesStopIndex = firstPlannedStop(lastOpenTrip);
 export let activePlacesDayIndex = 0;
 export let activeEditPlaceId = null;
 export let activeStopIndex = null;
@@ -469,8 +477,18 @@ export let activeWishlistFilter = 'All';
 export let activeWishlistId = 'master';
 
 // Setters for pointers
-export function setActiveTripId(id) { activeTripId = id; }
-export function setActivePlacesTripId(id) { activePlacesTripId = id; }
+export function setActiveTripId(id) {
+    activeTripId = id;
+    safeSetStorage(ACTIVE_TRIP_KEY, id || '');
+}
+export function setActivePlacesTripId(id) {
+    // another trip's city position means nothing here
+    if (id !== activePlacesTripId) {
+        activePlacesStopIndex = firstPlannedStop(trips.find(t => t.id === id));
+        activePlacesDayIndex = 0;
+    }
+    activePlacesTripId = id;
+}
 export function setActivePlacesStopIndex(idx) { activePlacesStopIndex = idx; }
 export function setActivePlacesDayIndex(idx) { activePlacesDayIndex = idx; }
 export function setActiveEditPlaceId(id) { activeEditPlaceId = id; }
